@@ -6,9 +6,17 @@ const jwt = require('jsonwebtoken');
 exports.login = async (req, res) => {
   const { email, password } = req.body;
 
+  if (!email || !password) {
+    return res.status(400).json({ msg: 'Por favor ingrese correo y contraseña' });
+  }
+
   try {
-    // 1. Buscar usuario
-    const result = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
+    // 1. Buscar usuario ignorando mayúsculas/minúsculas y espacios accidentales en móviles
+    const emailLimpio = email.trim().toLowerCase();
+    const result = await pool.query(
+      'SELECT * FROM usuarios WHERE LOWER(TRIM(email)) = $1',
+      [emailLimpio]
+    );
     
     if (result.rows.length === 0) {
       return res.status(400).json({ msg: 'Credenciales inválidas (Usuario no existe)' });
@@ -23,14 +31,17 @@ exports.login = async (req, res) => {
       return res.status(400).json({ msg: 'Credenciales inválidas (Contraseña incorrecta)' });
     }
 
-    // 3. Crear Token
-    const payload = {
-      user: {
-        id: user.id,
-        rol: user.rol,
-        sede_id: user.sede_id
-      }
+    // 3. Crear Token con perfil completo (persiste nombre y sede al recargar página)
+    const userPayload = {
+      id: user.id,
+      nombre_completo: user.nombre_completo,
+      nombre: user.nombre_completo, // Alias de compatibilidad para todas las vistas
+      email: user.email,
+      rol: user.rol,
+      sede_id: user.sede_id
     };
+
+    const payload = { user: userPayload };
 
     jwt.sign(
       payload,
@@ -39,33 +50,30 @@ exports.login = async (req, res) => {
       (err, token) => {
         if (err) throw err;
         res.json({ 
-            token, 
-            user: { 
-                id: user.id, 
-                nombre: user.nombre_completo, 
-                rol: user.rol, 
-                sede_id: user.sede_id 
-            } 
+          token, 
+          user: userPayload
         });
       }
     );
 
   } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Error en el servidor');
+    console.error('Error en login:', err.message);
+    res.status(500).json({ msg: 'Error en el servidor' });
   }
 };
 
 // Función Obtener Usuario
 exports.obtenerUsuario = async (req, res) => {
-    try {
-      // Nota: req.user viene del middleware de autenticación
-      if (!req.user) return res.status(401).json({ msg: 'No autorizado' });
+  try {
+    if (!req.user) return res.status(401).json({ msg: 'No autorizado' });
 
-      const result = await pool.query('SELECT id, nombre_completo, email, rol, sede_id FROM usuarios WHERE id = $1', [req.user.id]);
-      res.json(result.rows[0]);
-    } catch (err) {
-      console.error(err.message);
-      res.status(500).send('Error en el servidor');
-    }
+    const result = await pool.query(
+      'SELECT id, nombre_completo, email, rol, sede_id FROM usuarios WHERE id = $1',
+      [req.user.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Error obteniendo usuario:', err.message);
+    res.status(500).json({ msg: 'Error en el servidor' });
+  }
 };
