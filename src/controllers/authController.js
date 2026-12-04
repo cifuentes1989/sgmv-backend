@@ -2,7 +2,6 @@ const pool = require('../config/db');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
-// Función de Login
 exports.login = async (req, res) => {
   const { email, password } = req.body;
 
@@ -11,7 +10,6 @@ exports.login = async (req, res) => {
   }
 
   try {
-    // 1. Buscar usuario ignorando mayúsculas/minúsculas y espacios accidentales en móviles
     const emailLimpio = email.trim().toLowerCase();
     const result = await pool.query(
       'SELECT * FROM usuarios WHERE LOWER(TRIM(email)) = $1',
@@ -24,35 +22,32 @@ exports.login = async (req, res) => {
 
     const user = result.rows[0];
 
-    // 2. Comparar contraseña (con password_hash)
+    // CANDADO DE SEGURIDAD: Bloquea ingreso si el usuario fue desactivado
+    if (user.activo === false) {
+      return res.status(403).json({ msg: '🚫 Tu cuenta se encuentra inactiva. Comunícate con Administración.' });
+    }
+
     const isMatch = await bcrypt.compare(password, user.password_hash);
-    
     if (!isMatch) {
       return res.status(400).json({ msg: 'Credenciales inválidas (Contraseña incorrecta)' });
     }
 
-    // 3. Crear Token con perfil completo (persiste nombre y sede al recargar página)
     const userPayload = {
       id: user.id,
       nombre_completo: user.nombre_completo,
-      nombre: user.nombre_completo, // Alias de compatibilidad para todas las vistas
+      nombre: user.nombre_completo,
       email: user.email,
       rol: user.rol,
       sede_id: user.sede_id
     };
 
-    const payload = { user: userPayload };
-
     jwt.sign(
-      payload,
+      { user: userPayload },
       process.env.JWT_SECRET || 'secreto',
       { expiresIn: '8h' },
       (err, token) => {
         if (err) throw err;
-        res.json({ 
-          token, 
-          user: userPayload
-        });
+        res.json({ token, user: userPayload });
       }
     );
 
@@ -62,15 +57,19 @@ exports.login = async (req, res) => {
   }
 };
 
-// Función Obtener Usuario
 exports.obtenerUsuario = async (req, res) => {
   try {
     if (!req.user) return res.status(401).json({ msg: 'No autorizado' });
 
     const result = await pool.query(
-      'SELECT id, nombre_completo, email, rol, sede_id FROM usuarios WHERE id = $1',
+      'SELECT id, nombre_completo, email, rol, sede_id, COALESCE(activo, true) as activo FROM usuarios WHERE id = $1',
       [req.user.id]
     );
+
+    if (result.rows.length === 0 || result.rows[0].activo === false) {
+      return res.status(401).json({ msg: 'Usuario inactivo o no autorizado' });
+    }
+
     res.json(result.rows[0]);
   } catch (err) {
     console.error('Error obteniendo usuario:', err.message);
